@@ -1,10 +1,13 @@
 #include "HW1HUD.h"
-#include "HW1Character.h"
+
 #include "AI/HW2AICharacter.h"
 #include "AI/HW2AIController.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
+#include "HW1Character.h"
+#include "HW3/HW3Ghost.h"
+#include "HW3/HW3Torch.h"
 
 void AHW1HUD::DrawHUD()
 {
@@ -16,42 +19,76 @@ void AHW1HUD::DrawHUD()
     }
 
     const float Scale = FMath::Clamp(Canvas->ClipY / 720.0f, 0.7f, 2.0f);
+    const UHW3Torch* Torch = Character->GetTorch();
+    const bool bNight = Torch->IsAvailable();
+    const FLinearColor Panel(.018f, .026f, .045f, .90f);
+    const FLinearColor Muted(.72f, .81f, .88f);
+    const FLinearColor Amber(1.0f, .63f, .25f);
+    const FLinearColor Teal(.24f, .89f, .78f);
+    UFont* Small = GEngine->GetSmallFont();
+    const auto Text = [&](const FString& Value, const FLinearColor& Color, float X, float Y)
+    {
+        DrawText(Value, Color, X * Scale, Y * Scale, Small, Scale);
+    };
+    const auto Rect = [&](const FLinearColor& Color, float X, float Y, float Width, float Height)
+    {
+        DrawRect(Color, X * Scale, Y * Scale, Width * Scale, Height * Scale);
+    };
+
+    double NearestDistSquared = TNumericLimits<double>::Max();
+    const AHW2AICharacter* Nearest = nullptr;
     for (TActorIterator<AHW2AICharacter> It(GetWorld()); It; ++It)
     {
-        const AHW2AIController* Guard = Cast<AHW2AIController>(It->GetController());
-        if (!Guard) continue;
-        const EHW2GuardState State = Guard->GetGuardState();
-        const FLinearColor Color = State == EHW2GuardState::Chase
-            ? FLinearColor(1, .3f, .2f) : State == EHW2GuardState::Investigate
-            ? FLinearColor(1, .75f, .2f) : FLinearColor(.2f, .85f, .7f);
-        DrawRect(FLinearColor(.025f, .035f, .05f, .88f), 16 * Scale, 16 * Scale, 390 * Scale, 108 * Scale);
-        DrawText(TEXT("SILENT COURTYARD"), FLinearColor::White, 28 * Scale, 26 * Scale, GEngine->GetMediumFont(), Scale);
-        DrawText(FString::Printf(TEXT("GUARD  %s   |   %.0f m"), *Guard->GetGuardStateLabel(),
-            FVector::Dist2D(Character->GetActorLocation(), It->GetActorLocation()) / 100),
-            Color, 28 * Scale, 57 * Scale, GEngine->GetSmallFont(), Scale);
-        DrawText(TEXT("Sprint nearby to make noise. Use cover to stay unseen."),
-            FLinearColor(.78f, .84f, .9f), 28 * Scale, 86 * Scale, GEngine->GetSmallFont(), Scale);
-        break;
+        const double DistanceSquared = FVector::DistSquared2D(Character->GetActorLocation(), It->GetActorLocation());
+        if (It->GetController() && DistanceSquared < NearestDistSquared)
+        {
+            Nearest = *It;
+            NearestDistSquared = DistanceSquared;
+        }
     }
-    const float X = 28.0f * Scale;
-    const float Y = Canvas->ClipY - 136.0f * Scale;
-    const float Width = 296.0f * Scale;
-    const float Height = 16.0f * Scale;
-    const float Fraction = Character->GetStaminaFraction();
-    const FLinearColor FillColor = Fraction < 0.25f
-        ? FLinearColor(1.0f, 0.35f, 0.2f)
-        : FLinearColor(0.15f, 0.85f, 0.65f);
 
-    DrawRect(FLinearColor(0.025f, 0.035f, 0.05f, 0.88f), X - 12.0f * Scale,
-        Y - 12.0f * Scale, Width + 24.0f * Scale, 112.0f * Scale);
-    DrawText(FString::Printf(TEXT("STAMINA  %.0f / %.0f%s"), Character->Stamina,
-        Character->MaxStamina, Character->bIsSprinting ? TEXT("  |  SPRINT") : TEXT("")),
-        FLinearColor::White, X, Y, GEngine->GetSmallFont(), Scale);
-    DrawRect(FLinearColor(0.16f, 0.19f, 0.23f), X, Y + 26.0f * Scale, Width, Height);
-    DrawRect(FillColor, X + 2.0f * Scale, Y + 28.0f * Scale,
-        (Width - 4.0f * Scale) * Fraction, Height - 4.0f * Scale);
-    DrawText(TEXT("WASD Move   Mouse Look   Space Jump"), FLinearColor(0.78f, 0.84f, 0.9f),
-        X, Y + 52.0f * Scale, GEngine->GetSmallFont(), Scale);
-    DrawText(TEXT("Shift Sprint (hold)   E Interact"), FLinearColor(0.78f, 0.84f, 0.9f),
-        X, Y + 72.0f * Scale, GEngine->GetSmallFont(), Scale);
+    Rect(Panel, 16, 16, 270, 66);
+    DrawText(bNight ? TEXT("SILENT COURTYARD / NIGHT") : TEXT("SILENT COURTYARD"),
+        FLinearColor::White, 28 * Scale, 25 * Scale, GEngine->GetMediumFont(), Scale);
+    if (const AHW2AIController* AI = Nearest ? Cast<AHW2AIController>(Nearest->GetController()) : nullptr)
+    {
+        const EHW2GuardState State = AI->GetGuardState();
+        const FLinearColor StateColor = State == EHW2GuardState::Chase ? FLinearColor(1, .34f, .3f)
+            : State == EHW2GuardState::Investigate || State == EHW2GuardState::Flee ? Amber : Teal;
+        const double Distance = FMath::Sqrt(NearestDistSquared) / 100.0;
+        const AHW3Ghost* Ghost = Cast<AHW3Ghost>(Nearest);
+        const FString Details = Ghost ? FString::Printf(TEXT("GHOST  %s  |  %.0f HP  |  %.0f m"),
+            *AI->GetGuardStateLabel(), Ghost->GetHealth(), Distance) : FString::Printf(TEXT("GUARD  %s  |  %.0f m"),
+            *AI->GetGuardStateLabel(), Distance);
+        Text(Details, StateColor, 28, 54);
+    }
+    else if (bNight)
+    {
+        Text(TEXT("COURTYARD CLEAR"), Teal, 28, 54);
+    }
+
+    const float Y = Canvas->ClipY / Scale - (bNight ? 151.0f : 103.0f);
+    const auto Meter = [&](const FString& Label, float Fraction, const FLinearColor& Color, float Top)
+    {
+        Text(Label, FLinearColor::White, 28, Top);
+        Rect(FLinearColor(.12f, .17f, .22f), 28, Top + 19, 246, 8);
+        Rect(Color, 28, Top + 19, 246 * Fraction, 8);
+    };
+    Rect(Panel, 16, Y - 10, 270, bNight ? 143 : 95);
+    Meter(FString::Printf(TEXT("STAMINA  %.0f%%"), Character->GetStaminaFraction() * 100.0f),
+        Character->GetStaminaFraction(), Teal, Y);
+    if (bNight)
+    {
+        const float Fuel = Torch->GetFuelFraction();
+        const TCHAR* State = Torch->IsLit() ? TEXT("LIT") : Fuel > 0.0f ? TEXT("OFF") : TEXT("EMPTY");
+        Meter(FString::Printf(TEXT("TORCH  %s  |  %.0f%%"), State, Fuel * 100.0f), Fuel, Amber, Y + 37);
+        Text(Torch->IsAtBrazier() ? TEXT("F  Toggle torch  /  E  Refill") : TEXT("F  Toggle torch  /  E  Interact"),
+            Torch->IsAtBrazier() ? Amber : Muted, 28, Y + 73);
+        Text(TEXT("WASD Move  /  Shift Sprint  /  Space Jump"), Muted, 28, Y + 103);
+    }
+    else
+    {
+        Text(TEXT("WASD Move  /  Shift Sprint  /  Space Jump"), Muted, 28, Y + 43);
+        Text(TEXT("E  Interact"), Muted, 28, Y + 62);
+    }
 }

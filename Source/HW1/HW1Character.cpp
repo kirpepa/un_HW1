@@ -7,6 +7,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "HW3/HW3Torch.h"
 #include "Perception/AISense_Hearing.h"
 
 AHW1Character::AHW1Character()
@@ -34,6 +35,11 @@ AHW1Character::AHW1Character()
     FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
     FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
     FollowCamera->bUsePawnControlRotation = false;
+
+    Torch = CreateDefaultSubobject<UHW3Torch>(TEXT("Torch"));
+    Torch->SetupAttachment(GetRootComponent());
+    Torch->SetRelativeLocation(FVector(26, 48, 12));
+    Torch->SetRelativeRotation(FRotator(9, 0, 0));
 }
 
 void AHW1Character::BeginPlay()
@@ -106,6 +112,7 @@ void AHW1Character::EndSprint()
 void AHW1Character::UnPossessed()
 {
     EndSprint();
+    Torch->Extinguish();
     Super::UnPossessed();
 }
 

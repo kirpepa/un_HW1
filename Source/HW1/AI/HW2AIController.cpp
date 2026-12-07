@@ -2,6 +2,7 @@
 #include "AI/HW2AICharacter.h"
 #include "HW1.h"
 #include "HW1Character.h"
+#include "HW3/HW3Ghost.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BrainComponent.h"
@@ -95,7 +96,7 @@ void AHW2AIController::HandlePerceptionUpdated(AActor* Actor, FAIStimulus Stimul
 {
     const AHW1Character* Player = Cast<AHW1Character>(Actor);
     UBlackboardComponent* Board = GetBlackboardComponent();
-    if (!Player || !Player->IsPlayerControlled() || !Board || !GetPawn())
+    if (!Player || !Player->IsPlayerControlled() || !Board || !GetPawn() || GuardState == EHW2GuardState::Dissolving)
     {
         return;
     }
@@ -104,7 +105,10 @@ void AHW2AIController::HandlePerceptionUpdated(AActor* Actor, FAIStimulus Stimul
     {
         if (Stimulus.WasSuccessfullySensed())
         {
-            SetGuardState(EHW2GuardState::Chase);
+            if (GuardState != EHW2GuardState::Flee)
+            {
+                SetGuardState(EHW2GuardState::Chase);
+            }
             Board->SetValueAsBool(HW2Blackboard::HasNoise, false);
             Board->SetValueAsObject(HW2Blackboard::TargetActor, Actor);
         }
@@ -113,7 +117,10 @@ void AHW2AIController::HandlePerceptionUpdated(AActor* Actor, FAIStimulus Stimul
             // Explicit rubric behavior: loss of sight or excessive distance returns to patrol.
             Board->SetValueAsBool(HW2Blackboard::HasNoise, false);
             Board->ClearValue(HW2Blackboard::TargetActor);
-            SetGuardState(EHW2GuardState::Patrol);
+            if (GuardState != EHW2GuardState::Flee)
+            {
+                SetGuardState(EHW2GuardState::Patrol);
+            }
         }
         return;
     }
@@ -149,8 +156,16 @@ void AHW2AIController::SetGuardState(EHW2GuardState NewState)
     GuardState = NewState;
     if (AHW2AICharacter* Guard = Cast<AHW2AICharacter>(GetPawn()))
     {
-        Guard->GetCharacterMovement()->MaxWalkSpeed = NewState == EHW2GuardState::Chase
-            ? Guard->ChaseSpeed : NewState == EHW2GuardState::Investigate ? Guard->SearchSpeed : Guard->PatrolSpeed;
+        float Speed = Guard->PatrolSpeed;
+        switch (NewState)
+        {
+            case EHW2GuardState::Chase: Speed = Guard->ChaseSpeed; break;
+            case EHW2GuardState::Investigate: Speed = Guard->SearchSpeed; break;
+            case EHW2GuardState::Flee: Speed = CastChecked<AHW3Ghost>(Guard)->FleeSpeed; break;
+            case EHW2GuardState::Dissolving: Speed = 0.0f; break;
+            default: break;
+        }
+        Guard->GetCharacterMovement()->MaxWalkSpeed = Speed;
     }
     if (bChanged)
     {
@@ -164,6 +179,8 @@ FString AHW2AIController::GetGuardStateLabel() const
     {
         case EHW2GuardState::Chase: return TEXT("CHASE");
         case EHW2GuardState::Investigate: return TEXT("INVESTIGATE");
+        case EHW2GuardState::Flee: return TEXT("FLEE");
+        case EHW2GuardState::Dissolving: return TEXT("DISSOLVING");
         default: return TEXT("PATROL");
     }
 }

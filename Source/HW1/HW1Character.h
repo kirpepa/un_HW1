@@ -6,6 +6,7 @@
 
 class UCameraComponent;
 class UInputAction;
+class UHW3Torch;
 class USpringArmComponent;
 struct FInputActionValue;
 
@@ -22,6 +23,9 @@ class HW1_API AHW1Character : public ACharacter
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
     UCameraComponent* FollowCamera;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
+    TObjectPtr<UHW3Torch> Torch;
 
 protected:
     UPROPERTY(EditAnywhere, Category="Input")
@@ -102,6 +106,7 @@ public:
 
     USpringArmComponent* GetCameraBoom() const { return CameraBoom; }
     UCameraComponent* GetFollowCamera() const { return FollowCamera; }
+    UHW3Torch* GetTorch() const { return Torch; }
 
 private:
     // Footstep noise is emitted only while sprinting and actually moving on the ground.

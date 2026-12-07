@@ -2,6 +2,10 @@
 #include "HW1.h"
 #include "Blueprint/UserWidget.h"
 #include "Engine/LocalPlayer.h"
+#include "EnhancedInputComponent.h"
+#include "HW1Character.h"
+#include "HW3/HW3Torch.h"
+#include "InputAction.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
 #include "Widgets/Input/SVirtualJoystick.h"
@@ -38,6 +42,19 @@ void AHW1PlayerController::SetupInputComponent()
         return;
     }
 
+    if (UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(InputComponent))
+    {
+        if (!TorchMapping)
+        {
+            TorchAction = NewObject<UInputAction>(this, TEXT("IA_ToggleTorch"));
+            TorchAction->ValueType = EInputActionValueType::Boolean;
+            TorchMapping = NewObject<UInputMappingContext>(this, TEXT("IMC_Torch"));
+            TorchMapping->MapKey(TorchAction, EKeys::F);
+        }
+        Subsystem->AddMappingContext(TorchMapping, 0);
+        EnhancedInput->BindAction(TorchAction, ETriggerEvent::Started, this, &AHW1PlayerController::ToggleTorch);
+    }
+
     for (UInputMappingContext* Context : DefaultMappingContexts)
     {
         if (Context)
@@ -54,6 +71,14 @@ void AHW1PlayerController::SetupInputComponent()
                 Subsystem->AddMappingContext(Context, 0);
             }
         }
+    }
+}
+
+void AHW1PlayerController::ToggleTorch()
+{
+    if (AHW1Character* Character = GetPawn<AHW1Character>())
+    {
+        Character->GetTorch()->Toggle();
     }
 }
 

@@ -1,6 +1,8 @@
 #include "HW2WorldBuilder.h"
 
 #include "AI/HW2AICharacter.h"
+#include "HW3/HW3Brazier.h"
+#include "HW3/HW3Ghost.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetCompilingManager.h"
 #include "Async/TaskGraphInterfaces.h"
@@ -8,6 +10,7 @@
 #include "Builders/CubeBuilder.h"
 #include "Components/BrushComponent.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -18,6 +21,7 @@
 #include "Elements/PCGStaticMeshSpawner.h"
 #include "Elements/PCGTransformPoints.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
 #include "Engine/Polys.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
@@ -195,10 +199,36 @@ UPCGGraph* BuildObstacleGraph(UStaticMesh* Cube, UMaterialInterface* Slate, UMat
     Graph->GetOutputNode()->SetNodePosition(1050, 0);
     return SaveAsset(Graph) ? Graph : nullptr;
 }
+UMaterial* CourtyardMaterial(const TCHAR* Name, const FLinearColor& Color, bool bNight)
+{
+    if (!bNight)
+    {
+        return MakeMaterial(Name, Color);
+    }
+    const FString Path = FString(TEXT("/Game/HW2/Materials/")) + Name + TEXT(".") + Name;
+    return LoadObject<UMaterial>(nullptr, *Path);
 }
 
-bool BuildHW2World()
+void AddBraziers(UWorld* World, UMaterial* FireMaterial)
 {
+    const FVector Positions[] = {
+        FVector(-2670, -2240, 0), FVector(-570, 2110, 0), FVector(2760, 340, 0)
+    };
+    const TCHAR* Names[] = { TEXT("South entry"), TEXT("North gallery"), TEXT("East walk") };
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Positions); ++Index)
+    {
+        AHW3Brazier* Brazier = World->SpawnActor<AHW3Brazier>(Positions[Index], FRotator::ZeroRotator);
+        Brazier->SetActorLabel(FString::Printf(TEXT("Brazier - %s"), Names[Index]));
+        Brazier->SetFolderPath(TEXT("Lighting/Braziers"));
+        Brazier->SetFireMaterial(FireMaterial);
+    }
+}
+
+}
+
+bool BuildHW2World(UMaterial* GhostMaterial, UMaterial* FireMaterial)
+{
+    const bool bNight = GhostMaterial && FireMaterial;
     UWorld* World = GEditor ? GEditor->NewMap(false) : nullptr;
     if (!World)
     {
@@ -206,10 +236,10 @@ bool BuildHW2World()
         return false;
     }
     UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-    UMaterial* Sand = MakeMaterial(TEXT("M_CourtyardSand"), FLinearColor(0.42, 0.36, 0.26));
-    UMaterial* Slate = MakeMaterial(TEXT("M_CoverSlate"), FLinearColor(0.11, 0.17, 0.20));
-    UMaterial* Teal = MakeMaterial(TEXT("M_CoverTeal"), FLinearColor(0.04, 0.28, 0.28));
-    UMaterial* Amber = MakeMaterial(TEXT("M_LaneAmber"), FLinearColor(0.95, 0.49, 0.08));
+    UMaterial* Sand = CourtyardMaterial(TEXT("M_CourtyardSand"), FLinearColor(0.42, 0.36, 0.26), bNight);
+    UMaterial* Slate = CourtyardMaterial(TEXT("M_CoverSlate"), FLinearColor(0.11, 0.17, 0.20), bNight);
+    UMaterial* Teal = CourtyardMaterial(TEXT("M_CoverTeal"), FLinearColor(0.04, 0.28, 0.28), bNight);
+    UMaterial* Amber = CourtyardMaterial(TEXT("M_LaneAmber"), FLinearColor(0.95, 0.49, 0.08), bNight);
     if (!Cube || !Sand || !Slate || !Teal || !Amber)
     {
         UE_LOG(LogHW2World, Error, TEXT("Missing base mesh or failed material save."));
@@ -219,6 +249,10 @@ bool BuildHW2World()
     World->GetWorldSettings()->DefaultGameMode = LoadClass<AGameModeBase>(nullptr,
         TEXT("/Game/ThirdPerson/Blueprints/BP_ThirdPersonGameMode.BP_ThirdPersonGameMode_C"));
     World->GetWorldSettings()->bForceNoPrecomputedLighting = true;
+    if (bNight)
+    {
+        World->GetWorldSettings()->Tags.AddUnique(TEXT("HW3Night"));
+    }
     Box(World, Cube, Sand, TEXT("Courtyard floor - 70 x 60 m"), FVector(0, 0, -60), FVector(7000, 6000, 120));
     Box(World, Cube, Slate, TEXT("North boundary"), FVector(0, 3000, 300), FVector(7100, 100, 600));
     Box(World, Cube, Slate, TEXT("South boundary"), FVector(0, -3000, 300), FVector(7100, 100, 600));
@@ -232,22 +266,23 @@ bool BuildHW2World()
     }
     Box(World, Cube, Teal, TEXT("Entry pad"), FVector(-2700, -2350, 2), FVector(700, 700, 4), false);
     Sign(World, TEXT("Courtyard title"), TEXT("SILENT COURTYARD"), FVector(0, 2935, 420), 95);
-    Sign(World, TEXT("Courtyard instructions"), TEXT("WALK TO STAY QUIET   /   SHIFT TO MAKE NOISE   /   BREAK LINE OF SIGHT"), FVector(0, 2932, 240), 37);
+    Sign(World, TEXT("Courtyard instructions"), bNight ? TEXT("BRAZIERS MARK SAFE GROUND")
+        : TEXT("WALK TO STAY QUIET   /   SHIFT TO MAKE NOISE   /   BREAK LINE OF SIGHT"), FVector(0, 2932, 240), 37);
     Sign(World, TEXT("Entry label"), TEXT("01  /  FIELD ENTRY"), FVector(-2400, 2934, 110), 30);
 
-    ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0, 0, 1800), FRotator(-38, -32, 0));
-    Sun->SetActorLabel(TEXT("Warm afternoon sun"));
+    ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0, 0, 1800), bNight ? FRotator(-25, 38, 0) : FRotator(-38, -32, 0));
+    Sun->SetActorLabel(bNight ? TEXT("Cool moonlight") : TEXT("Warm afternoon sun"));
     Sun->SetFolderPath(TEXT("Lighting"));
     Sun->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-    Sun->GetLightComponent()->SetIntensity(5.0f);
-    Sun->GetLightComponent()->SetLightColor(FLinearColor(1.0, 0.91, 0.78));
+    Sun->GetLightComponent()->SetIntensity(bNight ? 0.22f : 5.0f);
+    Sun->GetLightComponent()->SetLightColor(bNight ? FLinearColor(0.28, 0.42, 1.0) : FLinearColor(1.0, 0.91, 0.78));
     CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent())->SetAtmosphereSunLight(true);
     ASkyAtmosphere* Atmosphere = World->SpawnActor<ASkyAtmosphere>();
     Atmosphere->SetFolderPath(TEXT("Lighting"));
     ASkyLight* Sky = World->SpawnActor<ASkyLight>();
     Sky->SetFolderPath(TEXT("Lighting"));
     Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-    Sky->GetLightComponent()->SetIntensity(1.0f);
+    Sky->GetLightComponent()->SetIntensity(bNight ? 0.12f : 1.0f);
     Sky->GetLightComponent()->bRealTimeCapture = true;
     APostProcessVolume* Exposure = World->SpawnActor<APostProcessVolume>();
     Exposure->SetActorLabel(TEXT("Stable courtyard exposure"));
@@ -258,17 +293,50 @@ bool BuildHW2World()
     Exposure->Settings.AutoExposureMinBrightness = 0.5f;
     Exposure->Settings.AutoExposureMaxBrightness = 0.5f;
 
+    if (bNight)
+    {
+        AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(FVector(0, 0, 70), FRotator::ZeroRotator);
+        Fog->SetActorLabel(TEXT("Low courtyard mist"));
+        Fog->SetFolderPath(TEXT("Lighting"));
+        UExponentialHeightFogComponent* FogComponent = Fog->GetComponent();
+        FogComponent->SetFogDensity(0.023f);
+        FogComponent->SetStartDistance(240.0f);
+        FogComponent->SetFogInscatteringColor(FLinearColor(0.012, 0.026, 0.062));
+        AddBraziers(World, FireMaterial);
+    }
+
     APlayerStart* Start = World->SpawnActor<APlayerStart>(FVector(-2700, -2100, 100), FRotator(0, 25, 0));
     Start->SetActorLabel(TEXT("Player - quiet entry"));
     Start->SetFolderPath(TEXT("Gameplay"));
     FActorSpawnParameters GuardParams;
     GuardParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    AHW2AICharacter* Guard = World->SpawnActor<AHW2AICharacter>(FVector(1300, 2100, 100), FRotator(0, -90, 0), GuardParams);
-    Guard->BehaviorTree = LoadObject<UBehaviorTree>(nullptr, TEXT("/Game/HW2/AI/BT_Guard.BT_Guard"));
-    Guard->SetActorLabel(TEXT("Guard - patrol / investigate / chase"));
-    Guard->SetFolderPath(TEXT("Gameplay"));
+    UBehaviorTree* Tree = LoadObject<UBehaviorTree>(nullptr, bNight
+        ? TEXT("/Game/HW3/AI/BT_Ghost.BT_Ghost") : TEXT("/Game/HW2/AI/BT_Guard.BT_Guard"));
+    TArray<AHW2AICharacter*> Guards;
+    if (bNight)
+    {
+        const FVector GhostPositions[] = { FVector(1300, 2100, 100), FVector(2540, -1250, 100) };
+        for (const FVector& Position : GhostPositions)
+        {
+            AHW3Ghost* Ghost = World->SpawnActor<AHW3Ghost>(Position, FRotator(0, -90, 0), GuardParams);
+            Ghost->GhostMaterial = GhostMaterial;
+            Guards.Add(Ghost);
+        }
+    }
+    else
+    {
+        Guards.Add(World->SpawnActor<AHW2AICharacter>(FVector(1300, 2100, 100), FRotator(0, -90, 0), GuardParams));
+    }
+    for (int32 Index = 0; Index < Guards.Num(); ++Index)
+    {
+        Guards[Index]->BehaviorTree = Tree;
+        Guards[Index]->SetActorLabel(bNight ? FString::Printf(TEXT("Ghost %d"), Index + 1)
+            : FString(TEXT("Guard - patrol / investigate / chase")));
+        Guards[Index]->SetFolderPath(TEXT("Gameplay"));
+    }
 
-    UPCGGraph* Graph = BuildObstacleGraph(Cube, Slate, Teal);
+    UPCGGraph* Graph = bNight ? LoadObject<UPCGGraph>(nullptr, TEXT("/Game/HW2/PCG/PCG_Obstacles.PCG_Obstacles"))
+        : BuildObstacleGraph(Cube, Slate, Teal);
     if (!Graph)
     {
         return false;
@@ -329,6 +397,10 @@ bool BuildHW2World()
     {
         FNavigationSystem::UpdateComponentData(*Mesh);
     }
+    for (TActorIterator<AHW3Brazier> It(World); It; ++It)
+    {
+        It->GetRefugeNavigation()->RefreshNavigationModifiers();
+    }
     Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock,
         UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
     Nav->OnNavigationBoundsUpdated(NavBounds);
@@ -343,10 +415,14 @@ bool BuildHW2World()
     ARecastNavMesh* Recast = Cast<ARecastNavMesh>(NavData);
     FNavLocation PlayerNav, GuardNav;
     const bool bPlayerOnNav = Nav->ProjectPointToNavigation(Start->GetActorLocation(), PlayerNav, FVector(100, 100, 250));
-    const bool bGuardOnNav = Nav->ProjectPointToNavigation(Guard->GetActorLocation(), GuardNav, FVector(100, 100, 250));
-    UE_LOG(LogHW2World, Display, TEXT("Navigation inspection: bounds=%s, active tiles=%d, player projected=%d, guard projected=%d"),
-        *NavBounds->GetComponentsBoundingBox(true).ToString(), Recast ? Recast->GetNumActiveTiles() : 0, bPlayerOnNav, bGuardOnNav);
-    if (!Recast || Recast->GetNumActiveTiles() == 0 || !bPlayerOnNav || !bGuardOnNav)
+    bool bGuardsOnNav = true;
+    for (AHW2AICharacter* Guard : Guards)
+    {
+        bGuardsOnNav &= Nav->ProjectPointToNavigation(Guard->GetActorLocation(), GuardNav, FVector(100, 100, 250));
+    }
+    UE_LOG(LogHW2World, Display, TEXT("Navigation inspection: bounds=%s, active tiles=%d, player projected=%d, guards projected=%d"),
+        *NavBounds->GetComponentsBoundingBox(true).ToString(), Recast ? Recast->GetNumActiveTiles() : 0, bPlayerOnNav, bGuardsOnNav);
+    if (!Recast || Recast->GetNumActiveTiles() == 0 || (!bNight && !bPlayerOnNav) || !bGuardsOnNav)
     {
         return false;
     }
@@ -370,9 +446,31 @@ bool BuildHW2World()
         UE_LOG(LogHW2World, Error, TEXT("Navigation must exclude ground inside every generated obstacle."));
         return false;
     }
-    const FString MapFilename = FPackageName::LongPackageNameToFilename(TEXT("/Game/HW2/Maps/L_HW2_PCG"), FPackageName::GetMapPackageExtension());
+    if (bNight)
+    {
+        int32 Refuges = 0;
+        for (TActorIterator<AHW3Brazier> It(World); It; ++It)
+        {
+            FNavLocation NavPoint;
+            const FVector Offset = FVector(AHW3Brazier::SafeHalfWidth - 60.0f, 0, 5);
+            const bool bInteriorReachable = Nav->ProjectPointToNavigation(It->GetActorLocation() + Offset,
+                NavPoint, FVector(10, 10, 30));
+            const bool bExteriorReachable = Nav->ProjectPointToNavigation(It->GetActorLocation() + Offset + FVector(195, 0, 0),
+                NavPoint, FVector(40, 40, 60));
+            if (bInteriorReachable || !bExteriorReachable)
+            {
+                UE_LOG(LogHW2World, Error, TEXT("Refuge %s: interior reachable=%d exterior reachable=%d."),
+                    *It->GetActorLabel(), bInteriorReachable, bExteriorReachable);
+                return false;
+            }
+            ++Refuges;
+        }
+        UE_LOG(LogHW2World, Display, TEXT("HW3 navigation inspection: %d protected braziers"), Refuges);
+    }
+    const FString MapFilename = FPackageName::LongPackageNameToFilename(bNight
+        ? TEXT("/Game/HW3/Maps/L_HW3_Night") : TEXT("/Game/HW2/Maps/L_HW2_PCG"), FPackageName::GetMapPackageExtension());
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(MapFilename), true);
     const bool bSaved = FEditorFileUtils::SaveMap(World, MapFilename);
-    UE_LOG(LogHW2World, Display, TEXT("HW2 map saved=%d: %s"), bSaved, *MapFilename);
+    UE_LOG(LogHW2World, Display, TEXT("Courtyard map saved=%d: %s"), bSaved, *MapFilename);
     return bSaved;
 }

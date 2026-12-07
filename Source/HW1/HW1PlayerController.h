@@ -4,6 +4,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HW1PlayerController.generated.h"
 
+class UInputAction;
 class UInputMappingContext;
 class UUserWidget;
 
@@ -32,4 +33,13 @@ protected:
     virtual void BeginPlay() override;
     virtual void SetupInputComponent() override;
     bool ShouldUseTouchControls() const;
+
+private:
+    void ToggleTorch();
+
+    UPROPERTY(Transient)
+    TObjectPtr<UInputAction> TorchAction;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UInputMappingContext> TorchMapping;
 };

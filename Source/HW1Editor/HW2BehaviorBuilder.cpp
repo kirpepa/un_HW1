@@ -2,6 +2,8 @@
 
 #include "AI/BTTask_FindPatrolPoint.h"
 #include "AI/BTTask_InvestigateNoise.h"
+#include "HW3/BTService_SenseFire.h"
+#include "HW3/BTTask_FindRetreat.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BlackboardData.h"
@@ -132,10 +134,11 @@ UBTTask_Wait* Wait(UBehaviorTree* Tree, float Seconds, const TCHAR* Name)
 }
 }
 
-bool BuildHW2BehaviorAssets()
+bool BuildHW2BehaviorAssets(bool bNight)
 {
     UBlackboardData* Blackboard = FindOrCreateAsset<UBlackboardData>(
-        TEXT("/Game/HW2/AI/BB_Guard"), TEXT("BB_Guard"));
+        bNight ? TEXT("/Game/HW3/AI/BB_Ghost") : TEXT("/Game/HW2/AI/BB_Guard"),
+        bNight ? TEXT("BB_Ghost") : TEXT("BB_Guard"));
     Blackboard->Keys.Reset();
     Blackboard->Parent = nullptr;
     AddKey<UBlackboardKeyType_Vector>(Blackboard, TEXT("HomeLocation"),
@@ -150,18 +153,52 @@ bool BuildHW2BehaviorAssets()
         TEXT("Position where the latest sound occurred, not the player's live position."));
     AddKey<UBlackboardKeyType_Float>(Blackboard, TEXT("SearchRadius"),
         TEXT("Distance-dependent uncertainty around the heard position."));
+    if (bNight)
+    {
+        AddKey<UBlackboardKeyType_Bool>(Blackboard, TEXT("ShouldFlee"), TEXT("Torch light or a player taking shelter."));
+        AddKey<UBlackboardKeyType_Vector>(Blackboard, TEXT("FireThreat"), TEXT("Torch bearer or brazier to retreat from."));
+        AddKey<UBlackboardKeyType_Vector>(Blackboard, TEXT("FleeLocation"), TEXT("Reachable point away from the light."));
+    }
     Blackboard->UpdateKeyIDs();
     Blackboard->UpdateIfHasSynchronizedKeys();
 
     UBehaviorTree* Tree = FindOrCreateAsset<UBehaviorTree>(
-        TEXT("/Game/HW2/AI/BT_Guard"), TEXT("BT_Guard"));
+        bNight ? TEXT("/Game/HW3/AI/BT_Ghost") : TEXT("/Game/HW2/AI/BT_Guard"),
+        bNight ? TEXT("BT_Ghost") : TEXT("BT_Guard"));
     Tree->BlackboardAsset = Blackboard;
     Tree->RootDecorators.Reset();
     Tree->RootDecoratorOps.Reset();
 
     UBTComposite_Selector* Root = NewObject<UBTComposite_Selector>(Tree);
-    Root->NodeName = TEXT("Guard: sight > sound > patrol");
+    Root->NodeName = bNight ? TEXT("Ghost: flee fire > sight > sound > patrol")
+        : TEXT("Guard: sight > sound > patrol");
     Tree->RootNode = Root;
+
+    TMap<UObject*, FIntPoint> FleePositions;
+    UBTComposite_Selector* Flee = nullptr;
+    if (bNight)
+    {
+        Root->Services.Add(NewObject<UBTService_SenseFire>(Tree));
+        Flee = NewObject<UBTComposite_Selector>(Tree);
+        Flee->NodeName = TEXT("Retreat from light");
+        UBTComposite_Sequence* Retreat = NewObject<UBTComposite_Sequence>(Tree);
+        Retreat->NodeName = TEXT("Find and follow an escape route");
+        UBTTask_FindRetreat* FindRetreat = NewObject<UBTTask_FindRetreat>(Tree);
+        UBTTask_MoveTo* RetreatMove = MoveTo(Tree, TEXT("FleeLocation"), 32.0f, TEXT("Move away from fire"));
+        UBTTask_Wait* RetreatWait = Wait(Tree, 0.25f, TEXT("No route: stay back and retry"));
+        AddChild(Retreat, FindRetreat);
+        AddChild(Retreat, RetreatMove);
+        AddChild(Flee, Retreat);
+        AddChild(Flee, RetreatWait);
+        AddChild(Root, Flee, IsSet(Tree, TEXT("ShouldFlee")));
+        FleePositions = {
+            { Flee, FIntPoint(-1450, 440) },
+            { Retreat, FIntPoint(-1680, 740) },
+            { RetreatWait, FIntPoint(-1230, 740) },
+            { FindRetreat, FIntPoint(-1890, 1020) },
+            { RetreatMove, FIntPoint(-1520, 1020) }
+        };
+    }
 
     UBTComposite_Selector* Chase = NewObject<UBTComposite_Selector>(Tree);
     Chase->NodeName = TEXT("Chase visible player");
@@ -201,7 +238,7 @@ bool BuildHW2BehaviorAssets()
     Graph->OnCreated();
     Graph->Initialize();
 
-    const TMap<UObject*, FIntPoint> Positions = {
+    TMap<UObject*, FIntPoint> Positions = {
         {Root, FIntPoint(560, 180)},
         {Chase, FIntPoint(-200, 440)},
         {ChaseAttempt, FIntPoint(-400, 740)},
@@ -214,6 +251,7 @@ bool BuildHW2BehaviorAssets()
         {PatrolMove, FIntPoint(1360, 740)},
         {PatrolPause, FIntPoint(1720, 740)}
     };
+    Positions.Append(FleePositions);
     for (UEdGraphNode* EdNode : Graph->Nodes)
     {
         if (UBehaviorTreeGraphNode_Root* RootEdNode = Cast<UBehaviorTreeGraphNode_Root>(EdNode))
@@ -230,6 +268,10 @@ bool BuildHW2BehaviorAssets()
                 BTNode->NodePosX = Position->X;
                 BTNode->NodePosY = Position->Y;
             }
+            for (UBehaviorTreeGraphNode* ServiceNode : BTNode->Services)
+            {
+                ServiceNode->UpdateNodeClassData();
+            }
             for (UBehaviorTreeGraphNode* DecoratorNode : BTNode->Decorators)
             {
                 DecoratorNode->UpdateNodeClassData();
@@ -242,15 +284,17 @@ bool BuildHW2BehaviorAssets()
     Graph->UpdateAsset(UBehaviorTreeGraph::ClearDebuggerFlags);
     Graph->OnSave();
 
-    if (Tree->RootNode != Root || Root->Children.Num() != 3 || !Blackboard->IsValid()
-        || Root->Children[0].ChildComposite != Chase
-        || Root->Children[1].ChildTask != Investigate
-        || Root->Children[2].ChildComposite != Patrol)
+    const int32 FleeBranches = bNight ? 1 : 0;
+    if (Tree->RootNode != Root || Root->Children.Num() != 3 + FleeBranches || !Blackboard->IsValid()
+        || (bNight && (Root->Children[0].ChildComposite != Flee || Root->Services.Num() != 1))
+        || Root->Children[FleeBranches].ChildComposite != Chase
+        || Root->Children[FleeBranches + 1].ChildTask != Investigate
+        || Root->Children[FleeBranches + 2].ChildComposite != Patrol)
     {
         UE_LOG(LogTemp, Error, TEXT("HW2: invalid generated Behavior Tree or Blackboard."));
         return false;
     }
-    for (int32 BranchIndex = 0; BranchIndex < 2; ++BranchIndex)
+    for (int32 BranchIndex = 0; BranchIndex < 2 + FleeBranches; ++BranchIndex)
     {
         const FBTCompositeChild& Branch = Root->Children[BranchIndex];
         if (Branch.Decorators.Num() != 1

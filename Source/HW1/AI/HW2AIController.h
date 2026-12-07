@@ -13,7 +13,9 @@ enum class EHW2GuardState : uint8
 {
     Patrol,
     Investigate,
-    Chase
+    Chase,
+    Flee,
+    Dissolving
 };
 
 /** Blackboard contract shared by the controller, custom tasks, and BT_Guard. */
